@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>716 Lacrosse Spotter</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 20px 16px; max-width: 540px; background: #101824; color: #f2f6fc; font: 16px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; }
+h1 { font-size: 25px; color: #d0fb50; margin: 0 0 4px; }
+p { margin: 0 0 16px; }
+nav { display: flex; margin: 20px 0; }
+nav a { flex: 1; padding: 12px; text-align: center; background: #243349; color: inherit; text-decoration: none; border-radius: 8px; margin-right: 6px; }
+nav a[aria-current] { background: #d0fb50; color: #101824; font-weight: 700; }
+label { display: block; margin-bottom: 12px; font-weight: 600; }
+input, select, button { display: block; width: 100%; min-height: 46px; margin-top: 4px; padding: 9px 10px; border: 1px solid #63748b; border-radius: 8px; background: #1a2638; color: #f2f6fc; font: inherit; }
+.row { display: flex; margin: 0 -5px; }
+.row label { flex: 1; min-width: 0; margin-left: 5px; margin-right: 5px; }
+button { background: #d0fb50; color: #101824; border: 0; font-weight: 750; }
+button:disabled { opacity: .55; }
+#status { margin-top: 14px; min-height: 1.5em; color: #c5d2e3; }
+#calls { padding: 0; list-style: none; }
+#calls li { padding: 14px; background: #223149; border-radius: 8px; margin-bottom: 8px; overflow-wrap: break-word; }
+#calls li:first-child { border: 2px solid #d0fb50; }
+</style>
+</head>
+<body>
+<h1>716 Lacrosse Spotter</h1>
+<p id="connection">Local entry preview</p>
+<nav aria-label="Device view"><a id="entryLink" href="#spotter">Spotter</a><a id="inboxLink" href="#inbox">iPad inbox</a></nav>
+<section id="entry" aria-label="Spotter entry">
+<form id="callForm" autocomplete="off">
+  <div class="row">
+    <label>Team<select name="team"><option>Thunder</option><option>Lightning</option><option>Hurricanes</option><option>Tsunami</option></select></label>
+    <label>Call<select name="event"><option>Goal</option><option>Save</option><option>Penalty</option></select></label>
+  </div>
+  <div class="row">
+    <label>Player #<input name="player" inputmode="numeric" pattern="[0-9]{1,3}" maxlength="3" required></label>
+    <label id="assistLabel">Assist # (optional)<input name="assist" inputmode="numeric" pattern="[0-9]{1,3}" maxlength="3"></label>
+    <label id="penaltyLabel" hidden>Infraction (optional)<input name="infraction" maxlength="48"></label>
+  </div>
+  <div class="row">
+    <label>Quarter<select name="quarter"><option>1</option><option>2</option><option>3</option><option>4</option><option>OT</option></select></label>
+    <label>Minutes left<input name="minute" type="number" min="0" max="12" required></label>
+  </div>
+  <button id="send" type="submit">Save on this device</button>
+</form>
+</section>
+<section id="inbox" aria-label="Incoming calls" hidden>
+  <p id="inboxHint">Calls entered on this device appear here.</p>
+  <ol id="calls"></ol>
+</section>
+<p id="status" role="status"></p>
+<script>
+(function () {
+  'use strict';
+  var get = function (id) { return document.getElementById(id); };
+  var form = get('callForm');
+  var fields = form.elements;
+  var key = '716-spotter-demo-calls';
+  var connection = 'preview';
+  var sending = false;
+  var lastInbox = null;
+
+  function localCalls() {
+    try { return JSON.parse(localStorage.getItem(key) || '[]'); }
+    catch (error) { return []; }
+  }
+
+  function request(method, path, data, done) {
+    var xhr = new XMLHttpRequest();
+    xhr.open(method, path);
+    xhr.timeout = 3000;
+    xhr.onload = function () {
+      if (xhr.status !== 200) { done(null); return; }
+      try { done(JSON.parse(xhr.responseText)); }
+      catch (error) { done(null); }
+    };
+    xhr.onerror = xhr.ontimeout = function () { done(null); };
+    if (data) { xhr.setRequestHeader('Content-Type', 'application/json'); }
+    xhr.send(data ? JSON.stringify(data) : null);
+  }
+
+  function render(calls) {
+    var snapshot = JSON.stringify(calls);
+    if (snapshot === lastInbox) { return; }
+    lastInbox = snapshot;
+    get('calls').innerHTML = '';
+    if (!calls.length) { get('calls').textContent = 'No calls yet.'; }
+    calls.forEach(function (call) {
+      var item = document.createElement('li');
+      var player = call.team + ' #' + call.player + ' · ' + call.event;
+      var detail = call.assist ? ' · Assist #' + call.assist : '';
+      if (call.infraction) { detail += ' · ' + call.infraction; }
+      var quarter = call.quarter === 'OT' ? 'OT' : 'Q' + call.quarter;
+      item.textContent = player + detail + ' · ' + quarter + ' · ' + call.minute + ' min left';
+      get('calls').appendChild(item);
+    });
+  }
+
+  function refreshInbox() {
+    if (location.hash !== '#inbox') { return; }
+    if (connection !== 'relay') { render(localCalls()); return; }
+    request('GET', '/api/calls', null, function (result) {
+      get('status').textContent = result ? '' : 'Relay unavailable. Check Wi-Fi.';
+      if (result) { render(result.calls); }
+    });
+  }
+
+  function switchView() {
+    var inbox = location.hash === '#inbox';
+    get('entry').hidden = inbox;
+    get('inbox').hidden = !inbox;
+    get(inbox ? 'inboxLink' : 'entryLink').setAttribute('aria-current', 'page');
+    get(inbox ? 'entryLink' : 'inboxLink').removeAttribute('aria-current');
+    get('status').textContent = '';
+    refreshInbox();
+  }
+
+  function updateFields() {
+    var event = fields.namedItem('event').value;
+    get('assistLabel').hidden = event !== 'Goal';
+    get('penaltyLabel').hidden = event !== 'Penalty';
+  }
+
+  function finishSend(message, clear) {
+    sending = false;
+    get('send').disabled = false;
+    get('status').textContent = message;
+    if (clear) {
+      fields.namedItem('player').value = '';
+      fields.namedItem('assist').value = '';
+      fields.namedItem('infraction').value = '';
+    }
+  }
+
+  fields.namedItem('event').addEventListener('change', updateFields);
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    if (sending) { return; }
+    var call = {};
+    ['team', 'event', 'player', 'quarter', 'minute'].forEach(function (name) {
+      call[name] = fields.namedItem(name).value;
+    });
+    if (call.event === 'Goal') { call.assist = fields.namedItem('assist').value; }
+    if (call.event === 'Penalty') { call.infraction = fields.namedItem('infraction').value; }
+    sending = true;
+    get('send').disabled = true;
+    if (connection === 'relay') {
+      request('POST', '/api/calls', call, function (result) {
+        finishSend(result && result.ok ? 'Received by relay.' : 'Delivery unconfirmed. Check the iPad inbox before retrying.', Boolean(result && result.ok));
+      });
+      return;
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify([call].concat(localCalls()).slice(0, 50)));
+      finishSend('Saved on this device.', true);
+    } catch (error) { finishSend('Can’t save in this browser.', false); }
+  });
+
+  if (location.protocol === 'http:') {
+    request('GET', '/api/calls', null, function (result) {
+      if (!result) { return; }
+      connection = 'relay';
+      lastInbox = null;
+      get('connection').textContent = 'Connected to local relay';
+      get('send').textContent = 'Send to iPad inbox';
+      get('inboxHint').textContent = 'Spotter calls appear here as they arrive.';
+      refreshInbox();
+    });
+  }
+  window.addEventListener('hashchange', switchView);
+  switchView();
+  window.setInterval(refreshInbox, 1000);
+}());
+</script>
+</body>
+</html>
